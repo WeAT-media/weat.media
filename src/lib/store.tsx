@@ -584,7 +584,10 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
   const articles = useMemo(() => {
     // Свои отложенные записи автор видит в профиле и подборках; для остальных они остаются скрытыми.
-    const visible = [...(ownPending && ownPending.did === syncDid ? ownPending.articles : []), ...remoteArticles]
+    const pending = ownPending && ownPending.did === syncDid ? ownPending.articles : []
+    const pendingUris = new Set(pending.map((a) => a.atUri).filter(Boolean))
+    // Во время репликации запись уже есть в ленте, но ещё остаётся в /me/pending: показываем одну версию с меткой ожидания.
+    const visible = [...pending, ...remoteArticles.filter((a) => !a.atUri || !pendingUris.has(a.atUri))]
     const remote = new Set(visible.map((a) => a.atUri).filter(Boolean))
     return [...persisted.extraArticles.filter((a) => !a.atUri || !remote.has(a.atUri)), ...visible]
   }, [persisted.extraArticles, ownPending, remoteArticles, syncDid])
