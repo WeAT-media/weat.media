@@ -131,6 +131,7 @@ export default function ComposePage() {
   // ?pending=<at://…> — правка своей статьи в периоде охлаждения (ещё не ушла в AT)
   const pendingUri = searchParams.get('pending')
   const wasScheduled = useRef(false)
+  const initialPublishAt = useRef<string | null>(null)
   const [draftId, setDraftId] = useState<string | null>(draftParam)
   const [draftSaved, setDraftSaved] = useState<string>('')
   const [importReady, setImportReady] = useState(!importId && !draftParam && !pendingUri)
@@ -175,6 +176,7 @@ export default function ComposePage() {
         const originalAt = r.source?.publishedAt ? new Date(r.source.publishedAt) : null
         const validOriginalAt = originalAt && !Number.isNaN(originalAt.getTime()) ? originalAt : null
         wasScheduled.current = scheduled
+        initialPublishAt.current = scheduled && visibleAt ? visibleAt.toISOString() : null
         setLoadedMeta({
           subtitle: r.subtitle ?? '',
           tags: r.tags ?? [],
@@ -302,6 +304,12 @@ export default function ComposePage() {
   const [previewEnd, setPreviewEnd] = useState('30')
   const [step, setStep] = useState<1 | 2>(1)
   const [collectionId, setCollectionId] = useState('')
+  useEffect(() => {
+    if (!pendingUri) return
+    const id = collections.find((c) => c.articleIds.includes(remoteId(pendingUri)))?.id
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    if (id) setCollectionId((current) => current || id)
+  }, [collections, pendingUri])
   const [noindex, setNoindex] = useState(false)
   const [standardSite, setStandardSite] = useState(true)
   // перепечатка: статья уже выходила — ссылка на оригинал и дата первой публикации (пишутся в запись: source)
@@ -580,8 +588,8 @@ export default function ComposePage() {
     if (republish && republishDate && new Date(republishDate).getTime() > Date.now()) next.publishAt = 'Перепечатка: дата первой публикации не может быть в будущем.'
     if (scheduleMode === 'later') {
       const at = publishAtInput ? new Date(publishAtInput) : null
-      if (!at || Number.isNaN(at.getTime()) || at.getTime() <= Date.now())
-        next.publishAt = 'Выберите дату и время в будущем.'
+      if (!at || Number.isNaN(at.getTime())) next.publishAt = 'Выберите дату и время выхода.'
+      else if (at.getTime() <= Date.now() && at.toISOString() !== initialPublishAt.current) next.publishAt = 'Выберите дату и время в будущем.'
     }
     setErrors(next)
     if (Object.keys(next).length > 0) return
@@ -601,8 +609,11 @@ export default function ComposePage() {
     if (pendingUri) {
       // правка в охлаждении: та же запись, тот же адрес; в сеть уйдёт уже исправленной
       try {
-        // отложить / перенести / снять отложенность — сервер пересчитает, когда статья видна на сайте и уходит в AT
-        const publishAt = scheduleMode === 'later' && publishAtInput ? new Date(publishAtInput).toISOString() : wasScheduled.current ? null : undefined
+        // Меняем расписание только при явном изменении: старая дата не должна запускать новый период охлаждения.
+        const selectedPublishAt = scheduleMode === 'later' && publishAtInput ? new Date(publishAtInput).toISOString() : null
+        const publishAt = selectedPublishAt
+          ? selectedPublishAt === initialPublishAt.current ? undefined : selectedPublishAt
+          : wasScheduled.current ? null : undefined
         await pendingApi.update(pendingUri, {
           title: current.title.trim(),
           text,

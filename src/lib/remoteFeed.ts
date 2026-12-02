@@ -34,6 +34,8 @@ export interface FeedItem {
   }
   /** AppView: запись в периоде охлаждения */
   pendingUntil?: string
+  /** AppView: отложенная публикация выходит на сайте в это время */
+  scheduledAt?: string
 }
 
 /** видео из записи → плейлист страницы; адреса — только http(s), id площадок — как в лексиконе */
@@ -181,6 +183,7 @@ export function toArticle(raw: FeedItem): Article | null {
     comments: [],
     atUri: i.uri,
     ...(i.pendingUntil ? { pendingUntil: i.pendingUntil } : {}),
+    ...(i.scheduledAt ? { publishAt: i.scheduledAt } : {}),
     fromIndex: true,
     ...(r.noindex ? { noindex: true } : {}),
     ...(r.reviewers?.length ? { reviewers: r.reviewers.filter((x) => typeof x?.did === 'string').slice(0, 20).map((x) => ({ did: x.did!, ...(typeof x.handle === 'string' ? { handle: x.handle } : {}) })) } : {}),
