@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mirrorStandardDoc, standardDocument, plainText } from '../src/standardDoc.ts'
+import { mirrorStandardDoc, standardDocument, standardPublicationUri, plainText } from '../src/standardDoc.ts'
 import type { PdsClient } from '../src/pds.ts'
 
 const did = 'did:plc:abcdefghijkl123456'
@@ -10,11 +10,10 @@ test('site.standard.document: free article mirrored with link back, plain text w
     { title: ' Заголовок ', subtitle: 'Подзаголовок', text: '# Раз\n\nТекст **жирный** и [ссылка](https://x.y).\n\n```poll\n{"q":1}\n```\n\nКонец', tags: ['a', 'b'], createdAt: '2026-11-20T10:00:00.000Z' },
     did,
     '3kabc',
-    'https://weat.media/',
   )
   assert.ok(doc)
   assert.equal(doc.$type, 'site.standard.document')
-  assert.equal(doc.site, 'https://weat.media')
+  assert.equal(doc.site, standardPublicationUri(did))
   assert.equal(doc.path, '/article/3kabc-123456')
   assert.equal(doc.title, 'Заголовок')
   assert.equal(doc.description, 'Подзаголовок')
@@ -25,16 +24,31 @@ test('site.standard.document: free article mirrored with link back, plain text w
 
 test('site.standard.document: paid, private and noindex articles are not mirrored', () => {
   const base = { title: 't', text: 'x', createdAt: '2026-11-20T10:00:00.000Z' }
-  assert.equal(standardDocument({ ...base, paywall: { accessType: 'one-time', price: 100 } }, did, 'k', 'https://weat.media'), null)
-  assert.equal(standardDocument({ ...base, privateContent: true }, did, 'k', 'https://weat.media'), null)
-  assert.equal(standardDocument({ ...base, noindex: true }, did, 'k', 'https://weat.media'), null)
-  assert.equal(standardDocument({ ...base, title: '  ' }, did, 'k', 'https://weat.media'), null)
+  assert.equal(standardDocument({ ...base, paywall: { accessType: 'one-time', price: 100 } }, did, 'k'), null)
+  assert.equal(standardDocument({ ...base, privateContent: true }, did, 'k'), null)
+  assert.equal(standardDocument({ ...base, noindex: true }, did, 'k'), null)
+  assert.equal(standardDocument({ ...base, title: '  ' }, did, 'k'), null)
 })
 
 test('plainText: truncates long text', () => {
   assert.equal(plainText('a'.repeat(20), 10).length, 10)
 })
 
+
+test('site.standard.document: author publication is stored before the document', async () => {
+  const writes: { collection: string; record: Record<string, unknown> }[] = []
+  const pds = {
+    putRecord: async (_token: string, _did: string, collection: string, _rkey: string, record: Record<string, unknown>) => {
+      writes.push({ collection, record })
+      return { uri: `at://${did}/${collection}/k`, cid: 'bafy' }
+    },
+  } as unknown as PdsClient
+  await mirrorStandardDoc(pds, 'token', did, '3kabc', { title: 'Public', text: 'text' }, 'https://weat.media/', 'alice.weat.media')
+  assert.deepEqual(writes.map((w) => w.collection), ['site.standard.publication', 'site.standard.document'])
+  assert.equal(writes[0]!.record.url, 'https://weat.media')
+  assert.equal(writes[0]!.record.name, 'alice.weat.media')
+  assert.equal(writes[1]!.record.site, standardPublicationUri(did))
+})
 
 test('site.standard.document: closing a mirrored article removes the public copy', async () => {
   const deleted: string[][] = []

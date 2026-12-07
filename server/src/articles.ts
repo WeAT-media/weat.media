@@ -1,6 +1,6 @@
 import type { Context, Hono } from 'hono'
 import type { FeedStream } from './feedStream.js'
-import { mirrorStandardDoc, standardDocument, STANDARD_DOC_COLLECTION, STANDARD_OPT_OUT_FIELD } from './standardDoc.js'
+import { mirrorStandardDoc, standardDocument, standardPublication, STANDARD_DOC_COLLECTION, STANDARD_OPT_OUT_FIELD, STANDARD_PUBLICATION_COLLECTION, STANDARD_PUBLICATION_RKEY } from './standardDoc.js'
 import { z } from 'zod'
 import { PdsError, type PdsClient } from './pds.js'
 import { ARTICLE_COLLECTION } from './paidContent.js'
@@ -129,7 +129,7 @@ export function mountArticleRoutes(app: Hono, d: { pds: PdsClient; shared?: Shar
     }
     if (scheduledAt && scheduledAt > new Date()) throw fail('InvalidRequest', 'Отложенная публикация недоступна для этого входа', 400)
     const { uri, cid } = await d.pds.createRecord(token, did, ARTICLE_COLLECTION, record)
-    if (d.siteUrl && parsed.data.standardSite) await mirrorStandardDoc(d.pds, token, did, uri.split('/').pop()!, record, d.siteUrl)
+    if (d.siteUrl && parsed.data.standardSite) await mirrorStandardDoc(d.pds, token, did, uri.split('/').pop()!, record, d.siteUrl, handle)
     await d.notifications?.article(did, handle, uri, parsed.data.title)
     return c.json({ uri, cid }, 201)
   })
@@ -143,23 +143,24 @@ export function mountArticleRoutes(app: Hono, d: { pds: PdsClient; shared?: Shar
     if (!token) throw fail('AuthenticationRequired', 'Нужно войти', 401)
     const rkey = c.req.param('rkey') ?? ''
     if (!/^[A-Za-z0-9._~:-]{1,512}$/.test(rkey)) throw fail('InvalidRequest', 'Неверный rkey', 400)
-    const { did } = await d.pds.getSession(token)
+    const { did, handle } = await d.pds.getSession(token)
     const record = await d.pds.getRecord(did, ARTICLE_COLLECTION, rkey).catch(() => undefined)
-    return { token, did, rkey, record }
+    return { token, did, handle, rkey, record }
   }
 
   app.get('/me/articles/:rkey/standard-site', async (c) => {
     const { did, rkey, record } = await ownArticle(c)
     const mirrored = record ? !!(await d.pds.getRecord(did, STANDARD_DOC_COLLECTION, rkey).catch(() => undefined)) : false
-    return c.json({ inPds: !!record, eligible: !!record && !!d.siteUrl && !!standardDocument(record, did, rkey, d.siteUrl), mirrored })
+    return c.json({ inPds: !!record, eligible: !!record && !!d.siteUrl && !!standardDocument(record, did, rkey), mirrored })
   })
 
   app.post('/me/articles/:rkey/standard-site', async (c) => {
-    const { token, did, rkey, record } = await ownArticle(c)
+    const { token, did, handle, rkey, record } = await ownArticle(c)
     if (!record) throw fail('NotInRepository', 'Статья ещё не записана в AT (например, идёт период охлаждения) — копия появится сама при публикации', 409)
-    if (!d.siteUrl) throw fail('NotConfigured', 'Адрес сайта не настроен', 503)
-    const doc = standardDocument(record, did, rkey, d.siteUrl)
+    if (!d.siteUrl) throw fail('NotConfigured', 'Издание standard.site не настроено', 503)
+    const doc = standardDocument(record, did, rkey)
     if (!doc) throw fail('NotEligible', 'В standard.site копируются только бесплатные статьи без «Не индексировать»', 400)
+    await d.pds.putRecord(token, did, STANDARD_PUBLICATION_COLLECTION, STANDARD_PUBLICATION_RKEY, standardPublication(d.siteUrl, handle))
     const { uri } = await d.pds.putRecord(token, did, STANDARD_DOC_COLLECTION, rkey, doc)
     return c.json({ uri }, 201)
   })

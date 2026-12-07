@@ -464,7 +464,7 @@ export function mountDeveloperRoutes(app: Hono, d: DeveloperDeps, h: { bearer(c:
       createdAt: new Date().toISOString(),
     }
     const { uri, cid } = await d.pds.createRecord(s.accessJwt, user.did, ARTICLE_COLLECTION, record)
-    if (d.siteUrl) await mirrorStandardDoc(d.pds, s.accessJwt, user.did, uri.split('/').pop()!, record, d.siteUrl)
+    if (d.siteUrl) await mirrorStandardDoc(d.pds, s.accessJwt, user.did, uri.split('/').pop()!, record, d.siteUrl, user.handle)
     return c.json({ uri, cid }, 201)
   })
 

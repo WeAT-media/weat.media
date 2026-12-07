@@ -37,6 +37,14 @@ on:
           - Production (NL-1)
           - Production (RU-1)
           - Production (RU-2)
+      standard_backfill:
+        description: Синхронизация standard.site после деплоя
+        type: choice
+        options:
+          - skip
+          - dry-run
+          - apply
+        default: skip
 
 # два деплоя одного узла одновременно не идут
 concurrency: deploy-${{ inputs.environment }}
@@ -383,3 +391,14 @@ jobs:
           done
           echo "AppView не ответил на /api/health" >&2
           exit 1
+
+      - name: Backfill standard.site (${{ inputs.standard_backfill }})
+        if: inputs.standard_backfill != 'skip'
+        env:
+          HOST: ${{ secrets.SSH_HOST }}
+          MODE: ${{ inputs.standard_backfill }}
+        run: |
+          arg=""
+          [ "$MODE" = dry-run ] && arg="--dry-run"
+          ssh -i ~/.ssh/deploy -o BatchMode=yes "root@$HOST" \
+            "cd /opt/weat/deploy/node && docker compose --env-file .env --env-file .env.images exec -T appview node dist/scripts/backfillStandardSite.js $arg"

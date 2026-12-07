@@ -10,7 +10,8 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "migrate": "tsx --env-file-if-exists=.env src/migrate.ts",
     "test": "tsx --test test/*.test.ts",
-    "seed:demo": "tsx --env-file-if-exists=.env src/seedDemo.ts"
+    "seed:demo": "tsx --env-file-if-exists=.env src/seedDemo.ts",
+    "standard:backfill": "tsx --env-file-if-exists=.env src/scripts/backfillStandardSite.ts"
   },
   "dependencies": {
     "@atproto/oauth-client-node": "^0.5.16",

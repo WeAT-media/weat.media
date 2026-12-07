@@ -241,7 +241,7 @@ export function createCooldown(d: { pds: PdsClient; secrets: SecretBox; repo: Co
           if (!(await d.repo.markPublished(r.uri))) await d.pds.deleteRecord(session.accessJwt, r.did, r.collection, r.rkey).catch(() => {})
           else {
             n++
-            if (r.collection === ARTICLE_COLLECTION && d.siteUrl && !noStandard) await mirrorStandardDoc(d.pds, session.accessJwt, r.did, r.rkey, record, d.siteUrl)
+            if (r.collection === ARTICLE_COLLECTION && d.siteUrl && !noStandard) await mirrorStandardDoc(d.pds, session.accessJwt, r.did, r.rkey, record, d.siteUrl, r.handle)
           }
         } catch (e) {
           // пароль приложения отозван — забываем его: следующая публикация с сайта создаст новый
