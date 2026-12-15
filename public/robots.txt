@@ -3,6 +3,7 @@
 User-agent: *
 Disallow: /admin
 Disallow: /api/
+Allow: /api/rss/
 Disallow: /crawler-api/
 Disallow: /analytics-api/
 Disallow: /settings
