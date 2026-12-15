@@ -6,6 +6,7 @@ use axum::extract::{Path, State};
 use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use chrono::{DateTime, Utc};
+use pulldown_cmark::{Event, Parser, Tag, TagEnd, html};
 use serde_json::Value;
 
 use crate::api::AppState;
@@ -166,6 +167,179 @@ pub async fn author(State(s): State<AppState>, Path(handle): Path<String>) -> Re
     ))
 }
 
+fn plain_text(markdown: &str) -> String {
+    Parser::new(markdown)
+        .filter_map(|event| match event {
+            Event::Text(text) | Event::Code(text) => Some(text.into_string()),
+            Event::SoftBreak | Event::HardBreak => Some(" ".into()),
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn markdown_html(markdown: &str) -> String {
+    let mut unsafe_image = false;
+    let parser = Parser::new(markdown).filter_map(|event| match event {
+        Event::Start(Tag::Image { dest_url, .. }) if !dest_url.starts_with("https://") => {
+            unsafe_image = true;
+            None
+        }
+        Event::End(TagEnd::Image) if unsafe_image => {
+            unsafe_image = false;
+            None
+        }
+        _ if unsafe_image => None,
+        Event::Html(raw) | Event::InlineHtml(raw) => Some(Event::Text(raw)),
+        _ => Some(event),
+    });
+    let mut out = String::new();
+    html::push_html(&mut out, parser);
+    out
+}
+
+fn cdata(value: &str) -> String {
+    value
+        .chars()
+        .filter(|c| !c.is_control() || matches!(c, '\n' | '\r' | '\t'))
+        .collect::<String>()
+        .replace("]]>", "]]]]><![CDATA[>")
+}
+
+fn record_date(record: &Value, key: &str, fallback: DateTime<Utc>) -> DateTime<Utc> {
+    record
+        .get(key)
+        .and_then(Value::as_str)
+        .and_then(|value| DateTime::parse_from_rfc3339(value).ok())
+        .map(|value| value.with_timezone(&Utc))
+        .unwrap_or(fallback)
+}
+
+fn yahoo_item(row: &index::Row, site_url: &str) -> Option<String> {
+    let record = &row.record;
+    if record.get("noindex").and_then(Value::as_bool) == Some(true) {
+        return None;
+    }
+    let text = record
+        .get("text")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let plain = plain_text(text);
+    if plain.split_whitespace().count() < 150 {
+        return None;
+    }
+    let title = record
+        .get("title")
+        .and_then(Value::as_str)
+        .unwrap_or("Без названия");
+    let mut description = record
+        .get("excerpt")
+        .and_then(Value::as_str)
+        .map(plain_text)
+        .unwrap_or_else(|| plain.chars().take(400).collect());
+    if description.split_whitespace().count() < 3 {
+        description = plain_text(title);
+    }
+    if description.split_whitespace().count() < 3 {
+        return None;
+    }
+    let published = record_date(record, "createdAt", row.created_at);
+    if published > Utc::now() {
+        return None;
+    }
+    let updated = record_date(record, "updatedAt", published);
+    let rkey = row.uri.rsplit('/').next().unwrap_or_default();
+    let link = format!("{}/article/{}", site_url, site_id(&row.did, rkey));
+    let cover = record
+        .get("cover")
+        .and_then(Value::as_str)
+        .filter(|url| url.starts_with("https://"));
+    let mut body = String::new();
+    if let Some(url) = cover {
+        body += &format!(
+            "<figure><img src=\"{}\" alt=\"{}\" /><figcaption>{}</figcaption></figure>\n",
+            esc(url),
+            esc(title),
+            esc(title)
+        );
+    }
+    body += &markdown_html(text);
+    if body.len() >= 1024 * 1024 {
+        return None;
+    }
+    let category = record
+        .get("tags")
+        .and_then(Value::as_array)
+        .and_then(|tags| tags.first())
+        .and_then(Value::as_str)
+        .filter(|tag| !tag.trim().is_empty())
+        .unwrap_or("News");
+    let language = record
+        .get("langs")
+        .and_then(Value::as_array)
+        .and_then(|langs| langs.first())
+        .and_then(Value::as_str)
+        .unwrap_or("ru");
+    let mut item = String::from("<item>\n");
+    item += &format!(
+        "<title>{}</title>\n<link>{}</link>\n<guid isPermaLink=\"false\">{}</guid>\n<pubDate>{}</pubDate>\n<updated>{}</updated>\n<description>{}</description>\n<category>{}</category>\n<language>{}</language>\n",
+        esc(title),
+        esc(&link),
+        esc(&row.uri),
+        published.to_rfc2822(),
+        updated.to_rfc2822(),
+        esc(&description),
+        esc(category),
+        esc(language)
+    );
+    if let Some(author) = &row.handle {
+        item += &format!("<dc:creator>{}</dc:creator>\n", esc(author));
+    }
+    if let Some(url) = cover {
+        item += &format!("<media:thumbnail url=\"{}\" />\n", esc(url));
+    }
+    item += &format!(
+        "<content:encoded><![CDATA[\n{}\n]]></content:encoded>\n",
+        cdata(&body)
+    );
+    item += "</item>\n";
+    Some(item)
+}
+
+pub async fn yahoo(State(s): State<AppState>) -> Response {
+    let q = index::Query {
+        limit: 100,
+        standard: Some(false),
+        full: true,
+        ..Default::default()
+    };
+    let rows = match index::feed(&s.pool, &q).await {
+        Ok(rows) => rows,
+        Err(err) => {
+            tracing::error!(%err, "yahoo rss");
+            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+        }
+    };
+    let mut out = String::from(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<rss xmlns:media=\"http://search.yahoo.com/rss\" xmlns:content=\"http://purl.org/rss/1.0/modules/content/\" xmlns:dc=\"http://purl.org/dc/elements/1.1/\" version=\"2.0\">\n<channel>\n",
+    );
+    out += &format!(
+        "<title>{}</title>\n<link>{}</link>\n<description>{}</description>\n<lastBuildDate>{}</lastBuildDate>\n",
+        esc(&s.site_name),
+        esc(&s.site_url),
+        esc(&format!("Новые статьи {}", s.site_name)),
+        Utc::now().to_rfc2822()
+    );
+    for item in rows.iter().filter_map(|row| yahoo_item(row, &s.site_url)) {
+        out += &item;
+    }
+    out += "</channel>\n</rss>\n";
+    xml(out)
+}
+
 pub async fn comments(
     State(s): State<AppState>,
     Path((did, rkey)): Path<(String, String)>,
@@ -239,5 +413,73 @@ mod tests {
         assert!(x.contains("<title>&lt;x&gt;</title>"));
         assert!(x.contains("<title>T&amp;</title>"));
         assert!(x.starts_with("<?xml"));
+    }
+
+    #[test]
+    fn yahoo_feed_contains_safe_full_content() {
+        let text = format!(
+            "Первый абзац. {}\n\n![local](http://example.com/a.png)\n\n<script>alert(1)</script>",
+            "слово ".repeat(160)
+        );
+        let row = index::Row {
+            uri: "at://did:plc:123456/media.weat.article/post".into(),
+            cid: "cid".into(),
+            did: "did:plc:123456".into(),
+            handle: Some("author.weat.media".into()),
+            created_at: DateTime::parse_from_rfc3339("2026-01-01T10:00:00Z")
+                .unwrap()
+                .with_timezone(&Utc),
+            indexed_at: Utc::now(),
+            record: serde_json::json!({
+                "title": "Заголовок статьи",
+                "text": text,
+                "createdAt": "2026-01-01T10:00:00Z",
+                "updatedAt": "2026-01-02T11:30:00Z",
+                "cover": "https://weat.media/cover.png",
+                "tags": ["Technology"],
+                "langs": ["ru"]
+            }),
+            text_length: 1000,
+            like_count: 0,
+            comment_count: 0,
+            score: None,
+        };
+        let item = yahoo_item(&row, "https://weat.media").unwrap();
+        assert!(item.contains("<content:encoded><![CDATA["));
+        assert!(item.contains("<media:thumbnail url=\"https://weat.media/cover.png\" />"));
+        assert!(item.contains("<category>Technology</category>"));
+        assert!(item.contains("<updated>Fri, 2 Jan 2026 11:30:00 +0000</updated>"));
+        assert!(item.contains("&lt;script&gt;alert(1)&lt;/script&gt;"));
+        assert!(!item.contains("http://example.com/a.png"));
+    }
+
+    #[test]
+    fn yahoo_feed_skips_short_and_noindex_articles() {
+        let row = |text: &str, noindex: bool| index::Row {
+            uri: "at://did:plc:123456/media.weat.article/post".into(),
+            cid: "cid".into(),
+            did: "did:plc:123456".into(),
+            handle: None,
+            created_at: Utc::now(),
+            indexed_at: Utc::now(),
+            record: serde_json::json!({
+                "title": "Заголовок статьи",
+                "text": text,
+                "createdAt": "2026-01-01T10:00:00Z",
+                "noindex": noindex
+            }),
+            text_length: text.len() as i32,
+            like_count: 0,
+            comment_count: 0,
+            score: None,
+        };
+        assert!(yahoo_item(&row("Слишком коротко", false), "https://weat.media").is_none());
+        assert!(yahoo_item(&row(&"слово ".repeat(160), true), "https://weat.media").is_none());
+    }
+
+    #[test]
+    fn cdata_terminators_are_split() {
+        assert_eq!(cdata("a]]>b"), "a]]]]><![CDATA[>b");
+        assert!(markdown_html("# Заголовок").contains("<h1>Заголовок</h1>"));
     }
 }

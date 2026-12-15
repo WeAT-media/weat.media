@@ -72,6 +72,8 @@ export function mountFeedRoutes(app: Hono, d: { pds: PdsClient; feedUrl?: string
   }
   app.get('/rss/author/:handle', rss)
   app.get('/rss/comments/:did/:rkey', rss)
+  app.get('/rss/yahoo', rss)
+  app.get('/rss/yahoo.xml', rss)
 
   let cache: { at: number; items: FeedItem[] } | null = null
   let inflight: Promise<FeedItem[]> | null = null

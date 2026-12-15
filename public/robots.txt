@@ -3,6 +3,12 @@
 User-agent: *
 Disallow: /admin
 Disallow: /api/
+Allow: /api/rss/
+Allow: /api/share/
+Allow: /api/og/
+Allow: /article/
+Allow: /legal
+Allow: /legal/
 Disallow: /crawler-api/
 Disallow: /analytics-api/
 Disallow: /settings

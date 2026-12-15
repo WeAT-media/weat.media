@@ -1,6 +1,6 @@
 import { Link } from 'react-router'
 import { useStore } from '@/lib/store'
-import { SOURCE_URL } from '@/config/site'
+import { GOOGLE_NEWS_URL, SOURCE_URL, YAHOO_NEWS_URL } from '@/config/site'
 import BrandName from '@/components/BrandName'
 import WheatMark from '@/components/WheatMark'
 import { LEGAL_DOCS } from '@/pages/legal/documents'
@@ -30,6 +30,8 @@ export default function Footer() {
           <Link to="/atmosphere" className={link}>{t('atmosphere')}</Link>
           <a href="https://atproto.com/" target="_blank" rel="noopener noreferrer" className={link}>AT Protocol ↗</a>
           <a href={SOURCE_URL} target="_blank" rel="noopener noreferrer" className={link}>{t('sourceCode')}</a>
+          <a href={GOOGLE_NEWS_URL} target="_blank" rel="noopener noreferrer" className={link}>{t('addToGooglePreferences')} ↗</a>
+          <a href={YAHOO_NEWS_URL} target="_blank" rel="noopener noreferrer" className={link}>{t('addToYahooPreferences')} ↗</a>
           <span className="mt-2 text-primary-foreground/70">{t('openCases', open)}</span>
         </nav>
         <nav aria-label={t('partners')} className={`${col} whitespace-nowrap`}>

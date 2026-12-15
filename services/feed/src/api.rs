@@ -69,6 +69,8 @@ pub fn router(state: AppState) -> Router {
         .route("/feed-api/stream", get(stream))
         .route("/rss/author/{handle}", get(crate::rss::author))
         .route("/rss/comments/{did}/{rkey}", get(crate::rss::comments))
+        .route("/rss/yahoo", get(crate::rss::yahoo))
+        .route("/rss/yahoo.xml", get(crate::rss::yahoo))
         .route(
             "/feed-api/admin/standard",
             get(standard_list)
